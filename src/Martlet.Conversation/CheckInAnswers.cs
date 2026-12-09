@@ -63,14 +63,34 @@ public static partial class CheckInAnswers
                     if (Starts(line, "OK") || Starts(line, "KEEP")) return CheckInVerdict.Nothing;
                 }
                 return CheckInVerdict.Unreadable;
-            // The whole new list: every CALLBACK: line; NONE empties it; KEEP (or OK) leaves it.
+            // Delta edits (ADD: <item>, DROP <n>) or legacy full-list CALLBACK: lines; NONE empties it; KEEP (or OK) leaves it.
             case CheckInOutcome.Callbacks:
             {
                 var items = new List<string>();
-                bool none = false, keep = false;
+                var adds = new List<string>();
+                var drops = new List<int>();
+                bool none = false, keep = false, sawDelta = false;
                 foreach (var line in lines)
                 {
-                    if (Starts(line, "CALLBACK"))
+                    if (Starts(line, "ADD"))
+                    {
+                        var item = line["ADD".Length..].TrimStart(':', '-', ' ', '\u2013', '\u2014').Trim();
+                        if (item.Length > 0 && !NothingSaid(item))
+                        {
+                            adds.Add(Clip(item, CallbackList.MaximumCharacters));
+                            sawDelta = true;
+                        }
+                    }
+                    else if (Starts(line, "DROP"))
+                    {
+                        foreach (var word in Words(line["DROP".Length..]))
+                            if (int.TryParse(word.TrimStart('#'), CultureInfo.InvariantCulture, out var n) && n >= 1)
+                            {
+                                drops.Add(n);
+                                sawDelta = true;
+                            }
+                    }
+                    else if (Starts(line, "CALLBACK"))
                     {
                         var item = line["CALLBACK".Length..].TrimStart(':', '-', ' ', '\u2013', '\u2014').Trim();
                         if (item.Length > 0 && !NothingSaid(item) && items.Count < CallbackList.MaximumItems &&
@@ -79,6 +99,11 @@ public static partial class CheckInAnswers
                     }
                     else if (Starts(line, "NONE")) none = true;
                     else if (Starts(line, "KEEP") || Starts(line, "OK")) keep = true;
+                }
+                if (sawDelta)
+                {
+                    var merged = CallbackList.ApplyDelta(state.Callbacks, adds, drops, state.Now);
+                    return new(true, [.. merged.Select(c => c.Text)], null, true);
                 }
                 return items.Count > 0 ? new(true, items, null, true) : none ? new(true, [], null, true)
                     : keep ? CheckInVerdict.Nothing : CheckInVerdict.Unreadable;

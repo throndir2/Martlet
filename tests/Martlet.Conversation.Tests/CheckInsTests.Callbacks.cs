@@ -47,9 +47,10 @@ public sealed partial class CheckInsTests
         var state = State() with { Callbacks = [new(Now.AddMinutes(-40), "open - stuck on the final boss")] };
         var message = CheckInPrompts.Message(keeper, state, null)!;
         Assert.Contains("You keep Mira's callback list", message);
-        Assert.Contains("- 9:37 PM (40 min ago): open - stuck on the final boss", message);
+        Assert.Contains("1. 9:37 PM (40 min ago): open - stuck on the final boss", message);
         Assert.Contains("User: This bug is driving me crazy.", message);
-        Assert.Contains("each line starting with CALLBACK:", message);
+        Assert.Contains("ADD: <item>", message);
+        Assert.Contains("DROP <number>", message);
         Assert.Contains("write only: KEEP", message);
         Assert.DoesNotContain("{callbacks}", message);
         Assert.Contains("Mira's callback list is empty.", CheckInPrompts.Facts(CheckInFacts.Callbacks, State()));

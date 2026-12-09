@@ -165,6 +165,11 @@ public sealed class MemoryBriefTests : IDisposable
         clock.Now += MemoryBriefService.Gap;
         Assert.Equal("written", await brief.CheckAsync(false, CancellationToken.None));
         Assert.Equal(6, MemoryBriefFile.Load(directory).Facts);
+        // Second write uses incremental input (current profile + only the 3 newly added facts).
+        Assert.Equal(2, inputs.Count);
+        Assert.Contains("Current profile:", inputs[1]);
+        Assert.Contains("Started a new job.", inputs[1]);
+        Assert.DoesNotContain("Lives in Oslo.", inputs[1]);
     }
 
     [Fact]

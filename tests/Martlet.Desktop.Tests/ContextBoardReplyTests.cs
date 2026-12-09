@@ -80,7 +80,7 @@ public sealed class ContextBoardReplyTests
         var one = UserTexts(bodies.ElementAt(0));
         var two = UserTexts(bodies.ElementAt(1));
         Assert.StartsWith("First message.", one[^1]);
-        Assert.EndsWith(context + "\n[/MARTLET_NOTES]", one[^1]);
+        Assert.EndsWith(context + "\n[/MARTLET_DIRECTIVES]\n[/MARTLET_NOTES]", one[^1]);
         Assert.Equal("your words and 1 context note", first.Inputs);
         Assert.Equal("First message.", two[^2]);
         Assert.DoesNotContain(two, text => text.Contains("tail is still curled", StringComparison.Ordinal));

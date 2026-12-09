@@ -91,16 +91,92 @@ public static class CheckInToolSets
     public static bool IsId(string? id) =>
         id is { Length: > 0 and <= 40 } && id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-');
 
+    /// <summary>Parses a tool call's <paramref name="json"/> arguments into a <see cref="JsonObject"/>, tolerating minor
+    /// formatting errors weak models emit (markdown code fences, leading/trailing text, trailing commas, or raw newlines inside
+    /// strings). Returns null when the JSON cannot be repaired.</summary>
+    public static JsonObject? ParseArguments(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            if (JsonNode.Parse(json) is JsonObject direct) return direct;
+        }
+        catch (JsonException) { }
+        var repaired = RepairJson(json);
+        if (repaired is null) return null;
+        try { return JsonNode.Parse(repaired) as JsonObject; }
+        catch (JsonException) { return null; }
+    }
+
+    private static string? RepairJson(string raw)
+    {
+        var text = raw.Trim();
+        if (text.StartsWith("```", StringComparison.Ordinal))
+        {
+            var nl = text.IndexOf('\n');
+            if (nl >= 0) text = text[(nl + 1)..];
+            var fence = text.LastIndexOf("```", StringComparison.Ordinal);
+            if (fence >= 0) text = text[..fence];
+            text = text.Trim();
+        }
+        var open = text.IndexOf('{');
+        var close = text.LastIndexOf('}');
+        if (open < 0 || close <= open) return null;
+        text = text[open..(close + 1)];
+        // Escape raw newlines/tabs inside JSON strings and strip trailing commas before } or ].
+        var sb = new System.Text.StringBuilder(text.Length);
+        var inString = false;
+        var escaped = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (inString)
+            {
+                if (escaped) { sb.Append(c); escaped = false; continue; }
+                if (c == '\\') { sb.Append(c); escaped = true; continue; }
+                if (c == '"') { sb.Append(c); inString = false; continue; }
+                if (c == '\r') continue;
+                if (c == '\n') { sb.Append("\\n"); continue; }
+                if (c == '\t') { sb.Append("\\t"); continue; }
+                sb.Append(c);
+            }
+            else
+            {
+                if (c == '"') { sb.Append(c); inString = true; continue; }
+                if (c == ',')
+                {
+                    var j = i + 1;
+                    while (j < text.Length && char.IsWhiteSpace(text[j])) j++;
+                    if (j < text.Length && text[j] is '}' or ']') continue;
+                }
+                sb.Append(c);
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The required parameter names of <paramref name="definition"/>, for clear retry hints on bad arguments.</summary>
+    public static string? RequiredHint(TextToolDefinition? definition)
+    {
+        if (definition is null || string.IsNullOrWhiteSpace(definition.ParametersJson)) return null;
+        try
+        {
+            if (JsonNode.Parse(definition.ParametersJson) is JsonObject schema && schema["required"] is JsonArray req && req.Count > 0)
+            {
+                var names = req.Select(n => n?.GetValue<string>()).OfType<string>().ToArray();
+                if (names.Length > 0) return $"Required parameters: {string.Join(", ", names)}.";
+            }
+        }
+        catch (JsonException) { }
+        return null;
+    }
+
     /// <summary>The string argument <paramref name="name"/> of <paramref name="call"/>, trimmed, or null when it is missing or empty.</summary>
     public static string? Argument(TextToolCall call, string name)
     {
         ArgumentNullException.ThrowIfNull(call);
-        try
-        {
-            return JsonNode.Parse(call.ArgumentsJson) is JsonObject arguments && arguments[name] is JsonValue value &&
-                value.TryGetValue<string>(out var text) && text.Trim() is { Length: > 0 } trimmed ? trimmed : null;
-        }
-        catch (JsonException) { return null; }
+        return ParseArguments(call.ArgumentsJson) is { } arguments && arguments[name] is JsonValue value &&
+            value.TryGetValue<string>(out var text) && text.Trim() is { Length: > 0 } trimmed ? trimmed : null;
     }
 }
 
@@ -191,17 +267,26 @@ public sealed class CheckInToolHost : IConversationToolHost
         try { result = await entry.Handler(call, Context, cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception) { result = new("The tool failed.", true); }
-        return Record(set, tool, result ?? new("The tool failed.", true));
+        result ??= new("The tool failed.", true);
+        if (result.IsError && Tools.FirstOrDefault(t => t.Name == call.Name) is { } def &&
+            CheckInToolSets.RequiredHint(def) is { } hint && !result.Output.Contains("Required parameters:", StringComparison.Ordinal))
+            result = new($"{result.Output.TrimEnd()} {hint}", true);
+        return Record(set, tool, result);
     }
 
-    /// <summary>The first call of <paramref name="uses"/> that broke what the run should do, or null: a failed call, except a
-    /// call of a tool the check-in doesn't have (an invented name, <see cref="Unknown"/>) when another call worked after it, so
-    /// a model that corrects the name isn't reported as failing.</summary>
+    /// <summary>The first call of <paramref name="uses"/> that broke what the run should do, or null: a failed call, except
+    /// when a later call recovered it (an invented tool name followed by any working call, or a known tool whose later call to
+    /// the same tool succeeded), so a model that self-corrects isn't reported as failing.</summary>
     public static CheckInToolUse? FirstBroken(IReadOnlyList<CheckInToolUse> uses)
     {
         ArgumentNullException.ThrowIfNull(uses);
         for (var i = 0; i < uses.Count; i++)
-            if (uses[i].Failed && !(uses[i].Set.Length == 0 && uses.Skip(i + 1).Any(u => !u.Failed))) return uses[i];
+        {
+            if (!uses[i].Failed) continue;
+            if (uses[i].Set.Length == 0 && uses.Skip(i + 1).Any(u => !u.Failed)) continue;
+            if (uses[i].Set.Length > 0 && uses.Skip(i + 1).Any(u => !u.Failed && u.Tool == uses[i].Tool)) continue;
+            return uses[i];
+        }
         return null;
     }
 

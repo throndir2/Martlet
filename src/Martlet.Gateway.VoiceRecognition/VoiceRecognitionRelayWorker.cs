@@ -24,7 +24,7 @@ public sealed class VoiceRecognitionRelayWorker : IVoiceRecognitionGatewayInfere
     public static readonly IReadOnlyDictionary<string, (string Revision, string Sha256)> PinnedModels =
         new Dictionary<string, (string, string)>(StringComparer.Ordinal)
         {
-            [DefaultModel] = ("speaker-recongition-models", "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012")
+            [DefaultModel] = ("speaker-recongition-models", "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b")
         };
 
     private static readonly JsonSerializerOptions Relaxed = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };

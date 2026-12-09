@@ -1,9 +1,9 @@
 # Memory (P03a/P03b/P03c)
 
 **Status:** Implemented
-**Last Updated:** 2026-11-13
+**Last Updated:** 2026-12-09
 **Audience:** Users and developers
-**Last verified:** 2026-11-13 against 5f40af2d9; game-activity note and fixture environment syntax checked; other memory claims were not re-audited.
+**Last verified:** 2026-12-09 against HEAD (incremental memory brief updates via `MemoryBriefWriter.IncrementalInput`)
 **Code:** `src/Martlet.Memory/`, `src/Martlet.Core/Preferences/UserPreferences.cs`, `src/Martlet.Core/Settings/`, `src/Martlet.Core/Sync/`, `src/Martlet.Desktop/`, `src/Martlet.Conversation/`, `src/Martlet.Mcp.Protocol/`
 
 **Memory is ON by default.** Martlet remembers lasting things that are talked
@@ -815,10 +815,14 @@ nothing.
   fit goes without it (after it lets go of earlier conversations and the app
   guide's sections).
 - **Writing it.** A background job (`MemoryBriefService`) writes it with
-  Companion › Prompts › *Writing the memory brief*. The model gets the facts
-  the user saved first, then the newest, at most 300 facts and 9,000 bytes,
-  each with whose it is and its date, and the names the user goes by (their
-  own voices). The job is a helper job (`memory-brief`) at the Thinking pool's
+  Companion › Prompts › *Writing the memory brief*. For the first brief, a
+  forced rewrite, a forgotten fact, a renamed person, or a brief near its size
+  limit, the model gets the facts the user saved first, then the newest, at most
+  300 facts and 9,000 bytes, each with whose it is and its date, and the names
+  the user goes by (their own voices). When only new facts were added to an
+  existing brief, `MemoryBriefWriter.IncrementalInput` sends the current brief
+  plus only the newly added facts so smaller models fold them in without
+  dropping older details. The job is a helper job (`memory-brief`) at the Thinking pool's
   lowest priority. Without a free pool member, it runs on the conversation's
   Thinking model only once no reply runs or speaks and you aren't talking,
   and only when that model is in the cloud. A Thinking model on this PC or on

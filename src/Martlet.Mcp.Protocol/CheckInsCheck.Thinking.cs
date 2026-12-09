@@ -120,8 +120,9 @@ internal static partial class CheckInsCheck
             CheckInSchedule.Wait(keeper, state, null) == "it waits for a reply to end" &&
             CheckInSchedule.Wait(keeper, state, null, fired: CheckIns.ExchangeTrigger(now.AddSeconds(-1))) is null &&
             message.Contains("You keep Mira's callback list", StringComparison.Ordinal) &&
-            message.Contains("- 9:37 PM (40 min ago): open - FIXTURE a bug drives them crazy", StringComparison.Ordinal) &&
-            message.Contains("This bug is driving me crazy", StringComparison.Ordinal) && message.Contains("CALLBACK:", StringComparison.Ordinal) &&
+            message.Contains("1. 9:37 PM (40 min ago): open - FIXTURE a bug drives them crazy", StringComparison.Ordinal) &&
+            message.Contains("This bug is driving me crazy", StringComparison.Ordinal) && message.Contains("ADD: <item>", StringComparison.Ordinal) &&
+            message.Contains("DROP <number>", StringComparison.Ordinal) &&
             message.Contains("write only: KEEP", StringComparison.Ordinal) && !message.Contains("{callbacks}", StringComparison.Ordinal) &&
             !message.Contains("{exchange}", StringComparison.Ordinal) &&
             verdict is { Act: true, Readable: true } && verdict.Tags.Count == 2 && kept.Count == 2 &&

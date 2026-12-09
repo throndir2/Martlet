@@ -18,6 +18,98 @@ public static class Director
     /// <summary>How long one waiting turn may be in the joined text.</summary>
     public const int MaximumAskCharacters = 450;
 
+    /// <summary>The fewest offered tool sets before the director runs a tiny triage pass first to narrow the menu.</summary>
+    public const int TriageThreshold = 4;
+
+    private static readonly HashSet<string> TrivialPhrases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ok", "okay", "k", "kk", "yes", "yeah", "yep", "yup", "ya", "no", "nope", "nah",
+        "thanks", "thank you", "thx", "ty", "cool", "nice", "great", "good", "sure", "alright",
+        "got it", "haha", "hahaha", "lol", "lmao", "heh", "hmm", "hm", "uh", "um", "oh", "ah",
+        "wow", "whoa", "neat", "sweet", "bye", "cya", "see ya", "night", "goodnight", "gn",
+        "hi", "hey", "hello", "yo", "sup", "morning", "good morning", "brb", "back", "mb",
+        "sorry", "oops", "true", "fair", "same", "bet", "word", "np", "yw"
+    };
+
+    /// <summary>Whether <paramref name="words"/> is a short filler or greeting that cannot ask for tool work (0 ms fast path).
+    /// Questions (containing '?') and anything longer than 24 characters never count as trivial.</summary>
+    public static bool IsTrivialTurn(string? words)
+    {
+        if (string.IsNullOrWhiteSpace(words)) return true;
+        var trimmed = words.Trim();
+        if (trimmed.Length > 24 || trimmed.Contains('?')) return false;
+        var plain = new string([.. trimmed.Where(c => char.IsLetterOrDigit(c) || c == ' ')]).Trim();
+        if (plain.Length == 0) return true;
+        return TrivialPhrases.Contains(plain);
+    }
+
+    /// <summary>Builds a tiny, tool-free triage job that picks 0 to 3 tool set IDs from <paramref name="offered"/> for
+    /// <paramref name="asked"/>, so a weak pool model does not face 30+ tool schemas on every user turn.</summary>
+    public static ThinkingJob? TriageJob(string? asked, IReadOnlyList<string> offered, CheckIn checkIn)
+    {
+        ArgumentNullException.ThrowIfNull(offered);
+        ArgumentNullException.ThrowIfNull(checkIn);
+        if (string.IsNullOrWhiteSpace(asked) || offered.Count < TriageThreshold) return null;
+        var lines = offered.Select(CheckInToolSets.Find).OfType<CheckInToolSet>()
+            .Select(s => $"- {s.Id}: {s.Name} — {s.Does}").ToArray();
+        if (lines.Length < TriageThreshold) return null;
+        var text = "User said:\n" + (asked.Length <= 800 ? asked : asked[..797] + "...") +
+            "\n\nAvailable tool sets:\n" + string.Join("\n", lines) +
+            "\n\nReply with ONLY \"NONE\" if no tool is needed, or a comma-separated list of 1 to 3 set IDs (for example: reminders, next-reply).";
+        return new()
+        {
+            Kind = checkIn.JobKind,
+            Label = "Director: triage",
+            Instructions = "You pick which tool sets (if any) are needed to fulfill what the user asked. Reply only with NONE or comma-separated set IDs.",
+            Text = text,
+            Needs = ThinkingCapability.Text,
+            Timeout = TimeSpan.FromSeconds(20),
+            DropWhenStale = true,
+            GiveUpWhenLimitedAfter = CheckInPrompts.DirectorLimitedWait,
+            MaxOutputTokens = 128,
+            Reasoning = false,
+            RunsOn = checkIn.RunsOn
+        };
+    }
+
+    /// <summary>Reads the triage answer: empty list when the model answered NONE (no worker pass needed), the matched subset
+    /// (plus <see cref="CheckInToolSets.NextReplyId"/> and <see cref="SkillTools.SetId"/> when offered), or null when unreadable
+    /// (caller falls back to all <paramref name="offered"/> sets).</summary>
+    public static IReadOnlyList<string>? ParseTriage(string? answer, IReadOnlyList<string> offered)
+    {
+        ArgumentNullException.ThrowIfNull(offered);
+        var lines = CheckInAnswers.Lines(answer);
+        if (lines.Count == 0) return null;
+        var joined = string.Join(" ", lines);
+        var allowed = new HashSet<string>(offered, StringComparer.OrdinalIgnoreCase);
+        var picked = new List<string>();
+        foreach (var token in joined.Split([',', ' ', ';', '\t', '|', ':', '.'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var id = token.Trim('`', '"', '\'', '(', ')', '[', ']');
+            if (allowed.Contains(id))
+            {
+                var canonical = offered.First(o => string.Equals(o, id, StringComparison.OrdinalIgnoreCase));
+                if (!picked.Contains(canonical, StringComparer.Ordinal)) picked.Add(canonical);
+            }
+        }
+        if (picked.Count > 0)
+        {
+            if (offered.Contains(CheckInToolSets.NextReplyId, StringComparer.Ordinal) &&
+                !picked.Contains(CheckInToolSets.NextReplyId, StringComparer.Ordinal))
+                picked.Add(CheckInToolSets.NextReplyId);
+            if (offered.Contains(SkillTools.SetId, StringComparer.Ordinal) &&
+                !picked.Contains(SkillTools.SetId, StringComparer.Ordinal))
+                picked.Add(SkillTools.SetId);
+            return picked;
+        }
+        foreach (var line in lines.Reverse())
+        {
+            if (CheckInAnswers.Starts(line, "NONE") || CheckInAnswers.Starts(line, "OK") || CheckInAnswers.Starts(line, "NOTHING"))
+                return [];
+        }
+        return null;
+    }
+
     /// <summary>Adds the user's <paramref name="words"/> to <paramref name="waiting"/>, the turns the director hasn't read yet,
     /// and drops the oldest past <see cref="MaximumWaitingAsks"/>. A turn the user makes while the director runs is kept for its
     /// next run, never replaced by a newer one.</summary>
@@ -188,15 +280,12 @@ public static class PcTools
     public static (TextToolCall? Call, string? Problem) Parse(TextToolCall call)
     {
         ArgumentNullException.ThrowIfNull(call);
-        try
-        {
-            if (System.Text.Json.Nodes.JsonNode.Parse(call.ArgumentsJson) is not System.Text.Json.Nodes.JsonObject arguments ||
-                CheckInToolSets.Argument(call, "name") is not { } name)
-                return (null, "Say which tool to call (name).");
-            if (name.Length > TextToolCall.MaxNameLength || name.Any(char.IsControl)) return (null, "There is no such tool. Use a name from list_pc_tools.");
-            var inner = arguments["arguments"] is System.Text.Json.Nodes.JsonObject given ? given.ToJsonString() : "{}";
-            return (new(call.CallId, name, inner), null);
-        }
-        catch (System.Text.Json.JsonException) { return (null, "The arguments must be one JSON object."); }
+        var arguments = CheckInToolSets.ParseArguments(call.ArgumentsJson);
+        if (arguments is null) return (null, "The arguments must be one JSON object.");
+        var name = CheckInToolSets.Argument(call, "name");
+        if (name is null) return (null, "Say which tool to call (name).");
+        if (name.Length > TextToolCall.MaxNameLength || name.Any(char.IsControl)) return (null, "There is no such tool. Use a name from list_pc_tools.");
+        var inner = arguments["arguments"] is System.Text.Json.Nodes.JsonObject given ? given.ToJsonString() : "{}";
+        return (new(call.CallId, name, inner), null);
     }
 }
