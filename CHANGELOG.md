@@ -8,6 +8,8 @@ Each release's section here is also its notes on GitHub.
 
 ## [Unreleased]
 
+## [0.96.3] - 2026-12-09
+
 ### Changed
 
 - Small and free models work more reliably across background tasks and live replies: the director skips trivial turns in 0 ms and narrows its tool list with a fast triage step, tool calls tolerate minor JSON errors and self-corrections, callbacks and the memory brief update incrementally, short background jobs retry once if a reasoning model exhausts its token cap, urgent turn notes sit at the end of the prompt with leaked tool/tag filtering, and the Thinking pool deprioritizes models that repeatedly fail a specific job kind. ([#1187](https://github.com/throndir2/Martlet/pull/1187))
