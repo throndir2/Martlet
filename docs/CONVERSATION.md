@@ -1,9 +1,9 @@
 # Live conversation
 
 **Status:** Partial
-**Last Updated:** 2026-11-13
+**Last Updated:** 2026-12-09
 **Audience:** Developers and coding agents
-**Last verified:** 2026-11-13 against 5f40af2d9 (game-state references only; other behavior claims not rechecked)
+**Last verified:** 2026-12-09 against HEAD (weak-model handling: director triage/0 ms skip, delta callbacks, tool JSON repair, trailing directives, reasoning-cap retry, pool reliability)
 **Code:** `src/Martlet.Core/`, `src/Martlet.Conversation/`, `src/Martlet.Audio/`, `src/Martlet.Providers/`, `src/Martlet.Desktop/`
 
 **Internal functional integration, not account/device/release qualification.**
@@ -328,12 +328,8 @@ you (a live reply, a screen or camera glance, a Discord reply) stops where the
 model starts to write prompt text, and Martlet does not show or speak that
 text (`PromptTextGuard`, turned on by `ConversationRequest.StopAtPromptText`):
 
-- anywhere: Martlet's notes label (`[MARTLET_NOTES]`) and chat template tokens
-  (`<|im_start|>`, `<|eot_id|>`, `[INST]`, `<start_of_turn>`, `</s>` and
-  others);
-- at the start of a line: a speaker label (`User:`, `Owner:`, `Human:`,
-  `Assistant:`, `System:`) or an instruction heading (`### Instruction`,
-  `### Response`).
+- **Anywhere:** Martlet's internal labels (`[MARTLET_NOTES]`, `[MARTLET_LOCAL_MEMORY]`, `[MARTLET_MEMORY_BRIEF]`, `[MARTLET_DIRECTIVES]`), leaked tool-call wrappers (`<tool_call>`, `<|tool_call|>`, `<|python_tag|>`, `[TOOL_CALLS]`), and chat template tokens (`<|im_start|>`, `<|eot_id|>`, `[INST]`, `<start_of_turn>`, `</s>` and others);
+- **At the start of a line:** a speaker label (`User:`, `Owner:`, `Human:`, `Assistant:`, `System:`), an instruction heading (`### Instruction`, `### Response`), or raw tool-call JSON (`{"name":`, `{"tool":`, `{"function":`).
 
 The reply keeps the words before the marker, and Martlet stops reading the
 stream there. Text that can still become a marker (for example a `U` at the
@@ -2856,6 +2852,11 @@ says, briefly, that it will do it or look into it (the pinned *Look into it*
 skill). The director replaced **Act on what was said** (`actions`), which ran
 after each reply; an `actions` on or off you saved moves to the director.
 
+- **0 ms trivial-turn skip and two-stage triage.** Short fillers and greetings (`Director.IsTrivialTurn`, such as *"ok"*, *"thanks"*, *"haha"*) skip the director in 0 ms. When four or more tool sets are offered, a tiny tool-free triage job (`Director.TriageJob`, 128 tokens, `Reasoning = false`) runs first and replies either `NONE` (skipping the worker pass) or 1–3 set IDs so the worker receives only those tool schemas (with fallback to all offered sets if unreadable).
+- **Tolerant tool JSON and self-correction.** `CheckInToolSets.ParseArguments` repairs minor JSON syntax errors (code fences, trailing commas, raw newlines) before failing a call, appends `Required parameters:` hints on error, and `CheckInToolHost.FirstBroken` keeps a run green when a later call to the same tool succeeds.
+- **Urgent directives at the end.** Urgent turn directives (check-in reminders, `ASIDE:` hold-back, standing preferences) are separated from passive background notes and placed last inside `[MARTLET_DIRECTIVES]...[/MARTLET_DIRECTIVES]` (`ContextBoard.FormatDirectives`).
+- **Reasoning-cap retry and per-job-kind reliability.** When a pool member exhausts its `MaxOutputTokens` cap on hidden reasoning (`ThinkingAnswer.ReasoningLimit`), `ThinkingJobBoard` retries once with a larger cap (`>= 2,048` tokens) and records rolling per-`(member, jobKind)` reliability stats in `thinking-pool-status.json` (`reliability`), deprioritizing members that repeatedly fail or return empty for that job kind while still using them for simpler kinds.
+- **Delta callbacks.** The Callback list check-in numbers existing items and accepts `ADD:` and `DROP <n>` deltas (`CallbackList.ApplyDelta`) in addition to legacy `CALLBACK:` lines, `KEEP`, and `NONE`.
 - **When it runs.** It starts as soon as the reply to your own words starts
   (`CheckInTriggers.UserTurn`, fired by `LiveConversationController.UserTurnStarted`),
   every time: the user's turn has no cooldown. Never for what only this PC

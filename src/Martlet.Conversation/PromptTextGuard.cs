@@ -11,19 +11,24 @@ namespace Martlet.Conversation;
 /// <see cref="Cut"/>, nothing more passes.</summary>
 public sealed class PromptTextGuard
 {
-    // Anywhere in a reply: Martlet's notes label and chat template tokens a model writes only when it leaks its prompt.
+    // Anywhere in a reply: Martlet's internal labels, chat template tokens, and leaked tool-call wrappers.
     private static readonly string[] Anywhere =
     [
-        "[MARTLET_NOTES]", "[/MARTLET_NOTES]", "MARTLET_NOTES", "<|im_start|>", "<|im_end|>", "<|eot_id|>", "<|start_header_id|>",
+        "[MARTLET_NOTES]", "[/MARTLET_NOTES]", "MARTLET_NOTES",
+        "[MARTLET_LOCAL_MEMORY]", "[/MARTLET_LOCAL_MEMORY]", "MARTLET_LOCAL_MEMORY",
+        "[MARTLET_MEMORY_BRIEF]", "[/MARTLET_MEMORY_BRIEF]", "MARTLET_MEMORY_BRIEF",
+        "[MARTLET_DIRECTIVES]", "[/MARTLET_DIRECTIVES]", "MARTLET_DIRECTIVES",
+        "<tool_call>", "</tool_call>", "<|tool_call|>", "<|python_tag|>", "[TOOL_CALLS]",
+        "<|im_start|>", "<|im_end|>", "<|eot_id|>", "<|start_header_id|>",
         "<|end_header_id|>", "<|endoftext|>", "<|end|>", "<|user|>", "<|assistant|>", "<|system|>", "<start_of_turn>",
         "<end_of_turn>", "</s>", "[INST]", "[/INST]", "<<SYS>>"
     ];
 
-    // At the start of a line (after spaces or Markdown emphasis): a speaker label or an instruction heading.
+    // At the start of a line (after spaces or Markdown emphasis): a speaker label, instruction heading, or raw tool JSON.
     private static readonly string[] LineStart =
     [
         "User:", "Owner:", "Human:", "Assistant:", "System:", "### Instruction", "### Response", "### Input", "### User",
-        "### Assistant", "### System"
+        "### Assistant", "### System", "{\"name\":", "{\"tool\":", "{\"function\":"
     ];
 
     private readonly StringBuilder pending = new();

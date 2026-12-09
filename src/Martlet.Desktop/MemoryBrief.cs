@@ -102,6 +102,21 @@ internal static class MemoryBriefWriter
         return text.ToString().TrimEnd();
     }
 
+    /// <summary>Incremental update input: sends the current brief plus only the newly added facts, instead of all 300 facts,
+    /// so weak models fold new facts in cleanly without dropping older profile details.</summary>
+    internal static string IncrementalInput(MemoryBriefFacts facts, string existingBrief, IReadOnlyList<MemoryFact> added)
+    {
+        var text = new StringBuilder();
+        var owner = facts.Owner.Select(Plain).Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+        if (owner.Length > 0)
+            text.Append("The user goes by ").Append(string.Join(" or ", owner.Select(name => $"[{name}]")))
+                .Append(": facts with that name are about the user.\n");
+        text.Append("Current profile:\n").Append(existingBrief.Trim()).Append("\n\nNew facts to fold into the profile (keep unchanged details from the current profile, keep the whole profile under 200 words):\n");
+        foreach (var fact in added.OrderByDescending(f => f.UpdatedAtUtc).ThenBy(f => f.Id))
+            text.Append("- ").Append(Line(fact, facts.People)).Append('\n');
+        return text.ToString().TrimEnd();
+    }
+
     /// <summary>What a brief written from <paramref name="selected"/> is based on: each fact's <see cref="Key"/>, and the name of
     /// each person it names, in one order.</summary>
     internal static IReadOnlyList<string> Basis(IReadOnlyList<MemoryFact> selected, IReadOnlyDictionary<string, string> people) =>
@@ -458,6 +473,14 @@ internal sealed class MemoryBriefService : IDisposable
                 return "no prompt";
             }
             var input = MemoryBriefWriter.Input(facts, selected);
+            if (!force && brief.Text is { Length: > 0 } existing && change.Lost == 0 && !change.Renamed && change.New > 0 &&
+                existing.Length < MemoryBriefFile.MaximumCharacters - 150)
+            {
+                var oldKeys = brief.Basis.Where(entry => !entry.StartsWith('~')).ToHashSet(StringComparer.Ordinal);
+                var added = selected.Where(f => !oldKeys.Contains(MemoryBriefWriter.Key(f))).ToArray();
+                if (added.Length > 0 && added.Length < selected.Count)
+                    input = MemoryBriefWriter.IncrementalInput(facts, existing, added);
+            }
             lock (gate)
             {
                 writing = true;

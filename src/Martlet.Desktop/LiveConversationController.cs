@@ -1918,9 +1918,11 @@ internal sealed partial class LiveConversationController : IAsyncDisposable
                         // The program in front and the window's title change as the user switches windows: they go with the
                         // picture (or its description) in the notes that are sent but not kept, never in the instructions, and only
                         // when the conversation's latest [Screen] line doesn't already say them.
-                        board: Join(heardHow.Note, board.Text,
+                        // Keep passive background notes first and anchor urgent turn directives + preferences at the very end
+                        // in a dedicated [MARTLET_DIRECTIVES] block so weak models follow them closely.
+                        board: Join(heardHow.Note, board.PassiveText,
                             picture?.Active(prompts, sentHistory) ?? (describedNote is null ? null : describedSeen?.Active(prompts, sentHistory)),
-                            describedNote, lately, preferences), backup: backup, fallbackPlan: fallbackPlan);
+                            describedNote, lately, ContextBoard.FormatDirectives(board.DirectiveText, preferences)), backup: backup, fallbackPlan: fallbackPlan);
                 ConversationRequest request;
                 int usedHistory, usedMemory, usedLore;
                 var picture = seen;

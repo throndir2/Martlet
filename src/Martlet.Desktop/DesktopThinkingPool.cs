@@ -312,7 +312,16 @@ internal sealed partial class LiveConversationController
             var terminal = await started.Completion.ConfigureAwait(false);
             await started.OwnershipRelease.ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            var outcome = ThinkLonger.Outcome(terminal, started.Content.Text);
+            var rawText = started.Content.Text;
+            var outcome = ThinkLonger.Outcome(terminal, rawText);
+            // A reasoning model that ignored Reasoning = false can exhaust MaxOutputTokens inside hidden reasoning or an
+            // unclosed <think> block without emitting visible text: signal ReasoningExhausted so the board can retry with a
+            // larger cap or deprioritize this member for short jobs.
+            var unclosedThink = rawText.Contains("<think>", StringComparison.OrdinalIgnoreCase) &&
+                !rawText.Contains("</think>", StringComparison.OrdinalIgnoreCase);
+            if ((outcome.Result is null && terminal.ProviderFailure == ProviderFailureCode.OutputTokenLimit && string.IsNullOrWhiteSpace(rawText)) ||
+                (outcome.Cut && unclosedThink))
+                return ThinkingAnswer.ReasoningLimit($"{place.Name} spent its {job.MaxOutputTokens}-token limit on hidden thinking");
             // The member's computer keeps its graphics card for a live turn: the job waits and goes on later, never a failure.
             if (outcome.Result is null && member.Place == DeepThinkingPlace.Host && HostLiveHolds.Since(member.HostId!, began))
                 return ThinkingAnswer.Held($"{place.Name} keeps its graphics card for a live conversation");
@@ -419,6 +428,12 @@ internal sealed partial class LiveConversationController
             {
                 at = p.At, kind = p.Kind, runsOn = p.RunsOn, member = p.Member, memberId = p.MemberId, smarts = p.Smarts?.ToString(),
                 outcome = p.Outcome, why = p.Why
+            }),
+            // Rolling per-member, per-job-kind reliability stats (never job text).
+            reliability = status.Reliability.Select(r => new
+            {
+                memberId = r.MemberId, member = r.Member, kind = r.Kind, succeeded = r.Succeeded, failed = r.Failed,
+                empty = r.Empty, reasoningExhausted = r.ReasoningExhausted, deprioritized = r.Deprioritized
             }),
             // The slots of the members that answer now, and of every member (when all answer).
             slots = status.Slots, free = status.Free, configuredSlots = status.ConfiguredSlots, keepsFastSlot = status.KeepsFastSlot,

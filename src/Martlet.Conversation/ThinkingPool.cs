@@ -123,10 +123,14 @@ public sealed record ThinkingAnswer(string? Text, string? Problem = null, bool C
     public bool HeldForLive { get; init; }
     public bool Refused { get; init; }
     public bool RateLimited { get; init; }
+    /// <summary>The member spent its entire <see cref="ThinkingJob.MaxOutputTokens"/> budget on hidden thinking without
+    /// producing any visible answer text (for example, a reasoning model that ignored <c>Reasoning = false</c>).</summary>
+    public bool ReasoningExhausted { get; init; }
     /// <summary>How long the provider asked Martlet to wait (its Retry-After), when <see cref="RateLimited"/> and it said so.</summary>
     public TimeSpan? RetryAfter { get; init; }
     public static ThinkingAnswer Done(string text, bool cut = false) => new(text, null, cut);
     public static ThinkingAnswer Failed(string problem) => new(null, problem);
+    public static ThinkingAnswer ReasoningLimit(string problem) => new(null, problem) { ReasoningExhausted = true };
     public static ThinkingAnswer Held(string problem) => new(null, problem) { HeldForLive = true };
     public static ThinkingAnswer Rejected(string problem) => new(null, problem) { Refused = true };
     public static ThinkingAnswer Limited(string problem, TimeSpan? retryAfter = null) =>
@@ -242,6 +246,10 @@ public static class ThinkingRunsOnRules
     };
 }
 
+/// <summary>Rolling reliability stats for one (member, job kind) pair (thinking-pool-status.json; never job text).</summary>
+public sealed record ThinkingPoolReliability(string MemberId, string Member, string Kind, int Succeeded, int Failed, int Empty,
+    int ReasoningExhausted, bool Deprioritized);
+
 /// <summary>A member the board passes over until <paramref name="Until"/> for jobs that need at least <paramref name="Needs"/>,
 /// because its computer refused such a request as invalid (<see cref="ThinkingAnswer.Refused"/>).</summary>
 public sealed record ThinkingPoolRest(string Id, string Name, ThinkingCapability Needs, DateTimeOffset Until);
@@ -277,6 +285,9 @@ public sealed record ThinkingPoolStatus(IReadOnlyList<ThinkingPoolMemberStatus> 
     public IReadOnlyDictionary<string, string> RunsOn { get; init; } = new Dictionary<string, string>();
     /// <summary>The latest jobs: where each went and why, newest first.</summary>
     public IReadOnlyList<ThinkingPoolPlacement> Placements { get; init; } = [];
+    /// <summary>Rolling per-member, per-job-kind reliability stats; members that repeatedly fail or return empty for a kind are
+    /// deprioritized for that kind.</summary>
+    public IReadOnlyList<ThinkingPoolReliability> Reliability { get; init; } = [];
 }
 
 /// <summary>The Thinking pool's job board: one in-process board for every Thinking pool job. Members are places
@@ -351,7 +362,66 @@ public sealed class ThinkingJobBoard
     public event Action<ThinkingPoolCooling>? Limited;
 
     private const int MaxPlacements = 16;
+    private const int MaxReliabilitySamples = 20;
     private readonly Queue<ThinkingPoolPlacement> placements = new();
+    private enum ReliabilityOutcome { Succeeded, Failed, Empty, ReasoningExhausted }
+    private sealed class ReliabilityBucket(string memberName)
+    {
+        public string MemberName { get; set; } = memberName;
+        public Queue<ReliabilityOutcome> Samples { get; } = new();
+    }
+    private readonly Dictionary<(string MemberId, ThinkingJobKind Kind), ReliabilityBucket> reliability = new();
+
+    private void RecordReliability(BackgroundPlace member, ThinkingJobKind kind, ReliabilityOutcome outcome)
+    {
+        lock (reliability)
+        {
+            var key = (member.Id, kind);
+            if (!reliability.TryGetValue(key, out var bucket))
+                reliability[key] = bucket = new(member.Name);
+            else
+                bucket.MemberName = member.Name;
+            bucket.Samples.Enqueue(outcome);
+            while (bucket.Samples.Count > MaxReliabilitySamples) bucket.Samples.Dequeue();
+        }
+    }
+
+    /// <summary>Whether <paramref name="memberId"/> has a poor recent track record for <paramref name="kind"/> (at least 3
+    /// samples with >= 60% failure/empty rate, or >= 2 reasoning-cap exhaustions in the last 3 samples).</summary>
+    public bool IsDeprioritized(string memberId, ThinkingJobKind kind)
+    {
+        lock (reliability)
+        {
+            if (!reliability.TryGetValue((memberId, kind), out var bucket)) return false;
+            return BucketDeprioritized(bucket.Samples);
+        }
+    }
+
+    private static bool BucketDeprioritized(Queue<ReliabilityOutcome> samples)
+    {
+        if (samples.Count < 2) return false;
+        var recent3 = samples.TakeLast(3).ToArray();
+        if (recent3.Count(o => o == ReliabilityOutcome.ReasoningExhausted) >= 2) return true;
+        if (samples.Count < 3) return false;
+        var bad = samples.Count(o => o != ReliabilityOutcome.Succeeded);
+        return bad * 100 >= samples.Count * 60;
+    }
+
+    /// <summary>Rolling reliability snapshot across all observed (member, job kind) pairs.</summary>
+    public IReadOnlyList<ThinkingPoolReliability> ReliabilitySnapshot()
+    {
+        lock (reliability)
+        {
+            return [.. reliability.Select(kv => new ThinkingPoolReliability(
+                kv.Key.MemberId, kv.Value.MemberName, ThinkingJobKinds.Name(kv.Key.Kind),
+                kv.Value.Samples.Count(o => o == ReliabilityOutcome.Succeeded),
+                kv.Value.Samples.Count(o => o == ReliabilityOutcome.Failed),
+                kv.Value.Samples.Count(o => o == ReliabilityOutcome.Empty),
+                kv.Value.Samples.Count(o => o == ReliabilityOutcome.ReasoningExhausted),
+                BucketDeprioritized(kv.Value.Samples)))
+                .OrderBy(r => r.MemberId, StringComparer.Ordinal).ThenBy(r => r.Kind, StringComparer.Ordinal)];
+        }
+    }
 
     /// <summary>Every member, whether its computer answers now or not.</summary>
     public IReadOnlyList<BackgroundPlace> Members => members();
@@ -399,6 +469,7 @@ public sealed class ThinkingJobBoard
         var smartFirst = runsOn.Mode == ThinkingRunsOnMode.PreferSmart;
         return Online.Where(member => Takes(member, kind, needs) && ThinkingRunsOnRules.Allows(member, runsOn))
             .OrderBy(member => Limits.Cooling(member) ? 1 : 0)
+            .ThenBy(member => IsDeprioritized(member.Id, kind) ? 1 : 0)
             .ThenBy(member => rules?.Avoid(member) == true ? 1 : 0).ThenByDescending(member => smartFirst ? (int)member.Smarts : 0)
             .ThenBy(member => member.Standing).FirstOrDefault();
     }
@@ -508,6 +579,8 @@ public sealed class ThinkingJobBoard
         ThinkingPoolCooling? cooled = null;
         string? problem = null;
         int attempts = 0, preemptions = 0, priorityStops = 0, retries = 0, conversationStops = 0;
+        var activeJob = job;
+        var bumpedBudget = false;
         ThinkingJobResult Ended(ThinkingJobResult result) => Note(job, where,
             result with { Preemptions = preemptions, PriorityStops = priorityStops, Retries = retries, Priority = priority, Placed = placed });
         ThinkingJobResult Stale()
@@ -564,13 +637,17 @@ public sealed class ThinkingJobBoard
             var asked = demand with { Priority = priority, PreemptsLower = policy.PreemptLowerPriority, Front = front };
             // Prefer smart: while its short wait lasts, only the smartest members that answer may take it. A member whose provider
             // asks Martlet to wait (no slot now) is passed over, as a busy one is after the wait.
+            // Prefer members that are not deprioritized for this job kind when at least one reliable member answers.
             var choose = left;
+            var reliable = left.Where(member => !IsDeprioritized(member.Id, job.Kind)).ToArray();
+            if (reliable.Length > 0 && reliable.Length < left.Length && reliable.Any(Places.Answers))
+                choose = reliable;
             ThinkingSmarts? top = null;
             if (preferUntil is { } until && clock.GetUtcNow() < until &&
-                left.Where(member => Places.Answers(member) && Limits.SlotsNow(member) > 0).ToArray() is { Length: > 0 } ready)
+                choose.Where(member => Places.Answers(member) && Limits.SlotsNow(member) > 0).ToArray() is { Length: > 0 } ready)
             {
                 top = ready.Max(member => member.Smarts);
-                if (left.Any(member => member.Smarts < top)) choose = [.. left.Where(member => member.Smarts >= top)];
+                if (choose.Any(member => member.Smarts < top)) choose = [.. choose.Where(member => member.Smarts >= top)];
                 else top = null;
             }
             using (var prefer = top is null ? null : new CancellationTokenSource(preferUntil!.Value - clock.GetUtcNow(), clock))
@@ -600,7 +677,7 @@ public sealed class ThinkingJobBoard
                 // The live floor stops the attempt when the conversation needs the member (Stopping).
                 using var attempt = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, lease.Stopping);
                 ThinkingAnswer answer;
-                try { answer = await run(member, job, attempt.Token).ConfigureAwait(false); }
+                try { answer = await run(member, activeJob, attempt.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (OperationCanceledException) when (lease.StopRequested && !limit.IsCancellationRequested)
                 {
@@ -628,6 +705,7 @@ public sealed class ThinkingJobBoard
                 if (answer.Text is { Length: > 0 } text)
                 {
                     Limits.Succeeded(member);
+                    RecordReliability(member, job.Kind, ReliabilityOutcome.Succeeded);
                     return Ended(new(ThinkingJobOutcome.Succeeded, text, member.Id, member.Name, null, attempts, answer.Cut) { Model = member.Model });
                 }
                 if (lease.StoppedForPriority)
@@ -675,9 +753,26 @@ public sealed class ThinkingJobBoard
                     }
                     request.End(cooled.Describe(clock.GetUtcNow()), paused: true);
                 }
+                else if (answer.ReasoningExhausted)
+                {
+                    problem = answer.Problem ?? $"{member.Name} spent its token budget on hidden thinking";
+                    RecordReliability(member, job.Kind, ReliabilityOutcome.ReasoningExhausted);
+                    if (!bumpedBudget && activeJob.MaxOutputTokens < 2_048)
+                    {
+                        bumpedBudget = true;
+                        activeJob = activeJob with { MaxOutputTokens = Math.Min(4_096, Math.Max(activeJob.MaxOutputTokens * 3, 2_048)) };
+                        request.End($"{problem}; retrying with {activeJob.MaxOutputTokens} tokens", paused: true);
+                    }
+                    else
+                    {
+                        tried.Add(member.Id);
+                        request.End(problem);
+                    }
+                }
                 else
                 {
                     problem = answer.Problem ?? $"{member.Name} came back empty";
+                    RecordReliability(member, job.Kind, answer.Problem is null ? ReliabilityOutcome.Empty : ReliabilityOutcome.Failed);
                     tried.Add(member.Id);
                     if (answer.Refused) Rest(member, needs);
                     request.End(problem);
@@ -728,6 +823,7 @@ public sealed class ThinkingJobBoard
             Policy = Policy(),
             RunsOn = ThinkingJobKinds.All.ToDictionary(ThinkingJobKinds.Name, kind => RunsOn(kind).Name),
             Placements = Placed(),
+            Reliability = ReliabilitySnapshot(),
             StoppedForPriority = Volatile.Read(ref stoppedForPriority), Raised = Volatile.Read(ref raised), Retried = Volatile.Read(ref retried),
             Resting = [.. rests.Values.Where(rest => rest.Until > now && pool.Any(member => member.Id == rest.Id)).OrderBy(rest => rest.Id, StringComparer.Ordinal)],
             Members = [.. status.Members.Select(m => cooling.FirstOrDefault(c => c.Id == m.Id) is { } c ? m with { CoolsUntil = c.Until } : m)],

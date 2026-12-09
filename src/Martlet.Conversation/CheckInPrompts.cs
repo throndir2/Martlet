@@ -119,9 +119,11 @@ public static partial class CheckInPrompts
                 "ASIDE: and says in a few words who they talk to and how, like: ASIDE: on the phone with their mom\n" +
                 $"If they talk to {who} again, or that other conversation is over, write only: BACK\n" +
                 "If you can't tell, or nothing changed, write only: OK",
-            CheckInOutcome.Callbacks => "If the list doesn't need to change, write only: KEEP\nOtherwise write the whole new list, " +
-                $"at most {CallbackList.MaximumItems} lines, each line starting with CALLBACK: and then the item without its time, " +
-                "like: CALLBACK: quote - they said \"one more try\" about the boss\nIf nothing is worth keeping any more, write only: NONE",
+            CheckInOutcome.Callbacks => "If the list doesn't need to change, write only: KEEP\nOtherwise write ONLY the changes " +
+                "(do not repeat unchanged items):\n" +
+                "- ADD: <item> (without time), like: ADD: quote - they said \"one more try\" about the boss\n" +
+                "- DROP <number> to remove a numbered item above, like: DROP 2\n" +
+                $"(At most {CallbackList.MaximumItems} items in all.) If nothing is worth keeping any more, write only: NONE",
             _ => $"If nothing needs doing now, write only: OK\nOtherwise write one line to {who} that starts with REMIND: and says " +
                 "what to keep in mind or do in its next reply."
         };
@@ -237,11 +239,11 @@ public static partial class CheckInPrompts
     /// <summary>The skill index, as the director reads it (<see cref="CheckInFacts.Skills"/>).</summary>
     public static string Skills(CheckInState state) => state.Skills is { Length: > 0 } index ? index : "(none)";
 
-    /// <summary>The callback list as {callbacks} reads it: one line for each with when it came up, or that it is empty.</summary>
+    /// <summary>The callback list as {callbacks} reads it: numbered lines (1-based) with when each came up, or that it is empty.</summary>
     public static string CallbackLines(CheckInState state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        return state.Callbacks.Count == 0 ? "(empty)" : CallbackList.Lines(state.Callbacks, state.Now);
+        return state.Callbacks.Count == 0 ? "(empty)" : CallbackList.NumberedLines(state.Callbacks, state.Now);
     }
 
     /// <summary>The newest exchange in full, or every exchange since the check-in last ran (<see cref="CheckInState.Since"/>; at

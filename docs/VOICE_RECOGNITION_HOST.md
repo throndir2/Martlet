@@ -71,7 +71,7 @@ step waits until the models are loaded, also after `martlet-host warm`.
 - Role: `GatewayRole.Voice` (paired computers and friends)
 - Model ID: `wespeaker-en-voxceleb-resnet34-lm`, revision
   `speaker-recongition-models` (the sherpa-onnx release tag), SHA-256
-  `e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012`
+  `ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b`
 - Port: `127.0.0.1:50091`
 
 Each request has one operation and gets one JSON answer.

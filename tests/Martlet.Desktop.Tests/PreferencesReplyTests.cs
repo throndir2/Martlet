@@ -48,7 +48,7 @@ public sealed class PreferencesReplyTests
         Assert.DoesNotContain("standing preferences", UserTexts(first)[^1]);
         var users = UserTexts(later);
         Assert.StartsWith("Where do I go next?", users[^1]);
-        Assert.EndsWith("- No hints unless I ask\n[/MARTLET_NOTES]", users[^1]);
+        Assert.EndsWith("- No hints unless I ask\n[/MARTLET_DIRECTIVES]\n[/MARTLET_NOTES]", users[^1]);
         Assert.Equal("Please stop giving me hints.", users[0]);
     }
 

@@ -21,6 +21,16 @@ public sealed record ContextBoardSnapshot(IReadOnlyList<ContextNote> Notes, Date
     /// <summary>The notes as one text, one note to a line, or null when there are none.</summary>
     public string? Text => Notes.Count == 0 ? null : string.Join("\n", Notes.Select(n => n.Text));
 
+    /// <summary>Passive background notes (character, gaze, screen, game, sound, activity, touch, etc.), excluding urgent
+    /// turn directives (<see cref="DirectiveText"/>).</summary>
+    public string? PassiveText => Notes.Where(n => !ContextBoard.IsDirectiveSource(n.Source)).Select(n => n.Text).ToArray() is { Length: > 0 } passive
+        ? string.Join("\n", passive) : null;
+
+    /// <summary>Urgent turn directives (check-in reminders, ASIDE hold-back, director notes) that belong at the very end of the
+    /// prompt right before generation so weak models follow them closely.</summary>
+    public string? DirectiveText => Notes.Where(n => ContextBoard.IsDirectiveSource(n.Source)).Select(n => n.Text).ToArray() is { Length: > 0 } directives
+        ? string.Join("\n", directives) : null;
+
     /// <summary>The sources of the notes, in order.</summary>
     public IReadOnlyList<string> Sources => [.. Notes.Select(n => n.Source)];
 
@@ -89,6 +99,19 @@ public sealed class ContextBoard
 
     /// <summary>The notes the newest sent request carried.</summary>
     public ContextBoardSnapshot LastSent { get { lock (gate) return lastSent; } }
+
+    /// <summary>Whether <paramref name="source"/> carries an urgent turn directive (a check-in reminder or hold-back note) rather
+    /// than passive background state.</summary>
+    public static bool IsDirectiveSource(string? source) =>
+        source is not null && source.StartsWith("check-in-", StringComparison.Ordinal);
+
+    /// <summary>Wraps urgent turn <paramref name="directives"/> in <c>[MARTLET_DIRECTIVES]</c> labels so weak models see them
+    /// clearly anchored at the very end of the prompt; null when empty.</summary>
+    public static string? FormatDirectives(params string?[] directives)
+    {
+        var parts = directives.Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d!.Trim()).ToArray();
+        return parts.Length == 0 ? null : "[MARTLET_DIRECTIVES]\n" + string.Join("\n", parts) + "\n[/MARTLET_DIRECTIVES]";
+    }
 
     /// <summary>Whether <paramref name="source"/> is a valid source name: 1 to <see cref="MaximumSourceLength"/> lower-case
     /// ASCII letters, digits and '-'.</summary>

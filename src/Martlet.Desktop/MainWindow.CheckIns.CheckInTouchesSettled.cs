@@ -88,6 +88,7 @@ public partial class MainWindow
     {
         if (closing || Role != DeviceRole.Companion) return;
         if (!CheckIns.All(checkInSettings).Any(c => c.On && c.Triggers.HasFlag(CheckInTriggers.UserTurn))) return;
+        if (Director.IsTrivialTurn(words)) return;
         Director.Wait(checkInAsks, words);
         FireCheckIns(CheckIns.TurnTrigger(DateTimeOffset.Now));
     }
@@ -144,9 +145,10 @@ public partial class MainWindow
         var fired = triggered && checkInFired.Remove(checkIn.Id, out var trigger) ? trigger : null;
         ShowCheckInsNow();
         var began = Stopwatch.GetTimestamp();
-        string result;
+        string result = "";
         bool acted = false, kept = false;
         string? member = null, gathered = null, scriptHash = null, broken = null;
+        CheckInToolHost? tools = null;
         var previous = checkInRuns.GetValueOrDefault(checkIn.Id);
         // The callback list this run may write: an answer about a conversation forgotten meanwhile writes nothing.
         var callbackVersion = conversation?.CallbackVersion ?? 0;
@@ -154,16 +156,39 @@ public partial class MainWindow
         // such as People) only when a member that calls tools can take it; without one it runs without them.
         var offered = CheckIns.Offered(checkIn, conversation?.ThinkingPool.CanRun(checkIn.JobKind,
             checkIn.Needs | ThinkingCapability.Tools, checkIn.RunsOn) == true || CheckInFixture() is not null);
-        var tools = offered.Count > 0
-            ? new CheckInToolHost(offered, new(checkIn.Id, checkIn.Name, homeSettings?.Companion?.ActivePersonaId.ToString(),
-                DateTimeOffset.Now), CheckInToolHandlers())
-            : null;
         // Thinking ahead stops when another reply ends first (CheckInExchangeEnded).
         using var planned = checkIn.Outcome == CheckInOutcome.Plan ? CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token) : null;
         if (planned is not null) checkInPlanCancel = planned;
         var token = planned?.Token ?? lifetime.Token;
         try
         {
+            var triageDone = false;
+            if (checkIn.Id == CheckIns.Director && offered.Count >= Director.TriageThreshold && CheckInFixture() is null &&
+                Director.TriageJob(focused.Asked, offered, checkIn) is { } triageJob)
+            {
+                var triaged = await conversation!.ThinkingPool.RunAsync(triageJob, token);
+                if (triaged.Succeeded && Director.ParseTriage(triaged.Text, offered) is { } picked)
+                {
+                    if (picked.Count == 0)
+                    {
+                        member = triaged.Member is { } tName ? triaged.Model is { } tModel ? $"{tName} ({tModel})" : tName : null;
+                        result = "no tool needed (triage)";
+                        kept = true;
+                        triageDone = true;
+                    }
+                    else
+                    {
+                        offered = picked;
+                    }
+                }
+            }
+            tools = !triageDone && offered.Count > 0
+                ? new CheckInToolHost(offered, new(checkIn.Id, checkIn.Name, homeSettings?.Companion?.ActivePersonaId.ToString(),
+                    DateTimeOffset.Now), CheckInToolHandlers())
+                : null;
+            if (triageDone) { }
+            else
+            {
             var (withInputs, missing, took) = await GatherForCheckInAsync(checkIn, focused, token);
             gathered = took;
             if (missing is null && checkIn.RunsScript) scriptHash = CheckIns.ScriptHash(withInputs.ScriptOutput);
@@ -215,6 +240,7 @@ public partial class MainWindow
                 // What didn't happen, for a check-in that does the reply's work after an exchange.
                 broken = CheckInToolHost.FirstBroken(used) is { } failed ? $"{failed.Tool} failed" + (failed.Result.Length > 0 ? $": {failed.Result}" : "")
                     : !done.Succeeded && used.Count == 0 ? result : null;
+            }
             }
         }
         catch (OperationCanceledException) when (planned is { IsCancellationRequested: true } && !lifetime.IsCancellationRequested)

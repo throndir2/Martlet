@@ -84,10 +84,40 @@ public sealed partial class CallbackList
         return [.. kept.OrderBy(k => k.Since)];
     }
 
+    /// <summary>Applies delta edits (<paramref name="adds"/> and 1-based <paramref name="drops"/>) to <paramref name="old"/>
+    /// without requiring the model to rewrite unchanged items. Drops out-of-range indices safely, deduplicates via
+    /// <see cref="Key"/>, and trims oldest items past <see cref="MaximumItems"/>.</summary>
+    public static IReadOnlyList<Callback> ApplyDelta(IReadOnlyList<Callback> old, IReadOnlyList<string> adds,
+        IReadOnlyList<int> drops, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(old);
+        ArgumentNullException.ThrowIfNull(adds);
+        ArgumentNullException.ThrowIfNull(drops);
+        var dropSet = new HashSet<int>(drops);
+        var kept = new List<Callback>();
+        for (var i = 0; i < old.Count; i++)
+            if (!dropSet.Contains(i + 1)) kept.Add(old[i]);
+        foreach (var raw in adds)
+        {
+            if (Line(raw) is not { } text) continue;
+            var key = Key(text);
+            if (kept.Any(k => Key(k.Text) == key)) continue;
+            kept.Add(new(now, text));
+        }
+        var ordered = kept.OrderBy(k => k.Since).ToList();
+        if (ordered.Count > MaximumItems) ordered.RemoveRange(0, ordered.Count - MaximumItems);
+        return ordered;
+    }
+
     /// <summary>One line for each, oldest first, with when it came up and how long ago:
     /// - 10:05 PM (40 min ago): quote - they said "one more try" about the boss</summary>
     public static string Lines(IReadOnlyList<Callback> items, DateTimeOffset now) =>
         string.Join("\n", items.Select(c => $"- {SaidLately.Clock(c.Since.ToOffset(now.Offset))} ({Reminders.Span(now - c.Since)} ago): {c.Text}"));
+
+    /// <summary>Numbered lines (1-based) for delta edits (<c>DROP 2</c>):
+    /// 1. 10:05 PM (40 min ago): quote - they said "one more try" about the boss</summary>
+    public static string NumberedLines(IReadOnlyList<Callback> items, DateTimeOffset now) =>
+        string.Join("\n", items.Select((c, i) => $"{i + 1}. {SaidLately.Clock(c.Since.ToOffset(now.Offset))} ({Reminders.Span(now - c.Since)} ago): {c.Text}"));
 
     private static string? Line(string? text)
     {

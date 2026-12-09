@@ -16,7 +16,7 @@ public sealed class VoiceRecognitionRelayTests
         Assert.Equal(("martlet.gateway.voice-recognition.v1", "/martlet/v1/inference/voice-recognition", "martlet.voice-recognition-relay", "1.0"),
             (route.RouteId, route.Path, route.ContractId, route.ContractVersion));
         Assert.Equal((GatewayInferenceKind.VoiceRecognition, GatewayRole.Voice, GatewayLane.Live), (route.Kind, route.RequiredRole, route.Lane));
-        Assert.Equal(("wespeaker-en-voxceleb-resnet34-lm", "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012"),
+        Assert.Equal(("wespeaker-en-voxceleb-resnet34-lm", "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"),
             (route.ModelId, route.ModelSha256));
         Assert.Equal(GatewayInferenceKind.VoiceRecognition, GatewayInferenceRoute.FromCapability(GatewayInferenceRouteCapability.From(route)).Kind);
         Assert.Equal("Voice recognition", GatewayGpus.RouteName(route));
