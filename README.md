@@ -156,10 +156,11 @@ other computers. See [Linux and Mac](https://github.com/throndir2/Martlet/wiki/L
 
 </details>
 
-## 🆕 What's new in 0.96.2
+## 🆕 What's new in 0.96.3
 
-- 🏠 **Host PCs follow a new address**: when a host PC gets a new address, its voices and models move with it, so *Warm up* no longer waits forever for a role.
-- 🩺 **Update host works after a move**: the host checks its own gateway on the computer itself, so *Update host* no longer stops with "The gateway is not healthy" after an address change.
+- 🧠 **Better handling for small and free models**: the director skips trivial turns in 0 ms and narrows its tool list with a fast triage step, tool calls tolerate minor JSON errors and self-corrections, and callbacks and the memory brief update incrementally.
+- 🛡️ **Smarter background pool recovery**: short background jobs retry once if a reasoning model exhausts its token cap, urgent turn notes sit at the end of the prompt with leaked tool/tag filtering, and the Thinking pool deprioritizes models that repeatedly fail a specific job kind.
+- ⚡ **Faster Thinking fallback**: with **If Thinking fails** set, Martlet learns how fast an online model usually starts and asks the backup sooner (2.5 to 10 seconds) instead of waiting 15 seconds.
 
 [Full changelog](CHANGELOG.md) · [All releases](https://github.com/throndir2/Martlet/releases)
 
