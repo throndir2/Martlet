@@ -10,7 +10,7 @@ Each release's section here is also its notes on GitHub.
 
 ### Changed
 
-- Small and free models work more reliably across background tasks and live replies: the director skips trivial turns in 0 ms and narrows its tool list with a fast triage step, tool calls tolerate minor JSON errors and self-corrections, callbacks and the memory brief update incrementally, short background jobs retry once if a reasoning model exhausts its token cap, urgent turn notes sit at the end of the prompt with leaked tool/tag filtering, and the Thinking pool deprioritizes models that repeatedly fail a specific job kind.
+- Small and free models work more reliably across background tasks and live replies: the director skips trivial turns in 0 ms and narrows its tool list with a fast triage step, tool calls tolerate minor JSON errors and self-corrections, callbacks and the memory brief update incrementally, short background jobs retry once if a reasoning model exhausts its token cap, urgent turn notes sit at the end of the prompt with leaked tool/tag filtering, and the Thinking pool deprioritizes models that repeatedly fail a specific job kind. ([#1187](https://github.com/throndir2/Martlet/pull/1187))
 - With **If Thinking fails** set, a slow or failing online Thinking model (such as a free one) no longer keeps you waiting 15 seconds: Martlet learns how fast the model usually starts and asks the backup after about three times that (2.5 to 10 seconds). After two failed replies in a row, it asks the backup first for two minutes. ([#1171](https://github.com/throndir2/Martlet/pull/1171))
 
 ## [0.96.2] - 2026-11-06
