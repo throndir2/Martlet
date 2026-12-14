@@ -1,10 +1,10 @@
 # Repository instructions for coding agents
 
 **Status:** Implemented
-**Last Updated:** 2026-11-13
+**Last Updated:** 2026-12-14
 **Audience:** Developers and coding agents
-**Last verified:** 2026-11-13 against c662974ea
-**Code:** `scripts/Test-Martlet.ps1`, `scripts/Invoke-MartletMcp.ps1`, `scripts/Clean-Martlet.ps1`
+**Last verified:** 2026-12-14 against 155530db8 (task checker and entry points)
+**Code:** `AGENTS.md`, `.github/copilot-instructions.md`, `scripts/kb/check_task.py`, `scripts/kb/check_kb.py`, `scripts/Test-Martlet.ps1`, `scripts/Invoke-MartletMcp.ps1`, `scripts/Clean-Martlet.ps1`
 
 These are the full repository rules, linked from the short root bootstrap.
 The [knowledge base contract](knowledge-base.md) also applies to every change.
@@ -66,6 +66,69 @@ cannot responsibly be resolved from the user's goal and available evidence.
   code or files, distinguish local work, open review and verified
   integration; completion requires a working persistent result, not a
   proposal or queued merge.
+
+### Task record and stop rules
+
+Start with one local work loop. Before editing, save one JSON record in the
+session files outside the checkout. Set `$record` to its full path in PowerShell.
+Keep secrets and private data out of the record. Do not commit it.
+
+Define one local check and its expected result for each acceptance criterion.
+Include all applicable [validation steps](../VALIDATION.md#the-flow).
+For example, save a copy of this plan as `$fixture` to test missing evidence:
+
+```json
+{
+  "goal": "Reject incomplete evidence.",
+  "inputs": "A record with no observed result.",
+  "output": "A local checker diagnostic.",
+  "constraints": "Use Python only. Do not execute recorded commands.",
+  "done_when": [
+    {
+      "check": "python scripts\\kb\\check_task.py $fixture",
+      "expected": "Exit 2 and identify done_when[0].observed."
+    }
+  ],
+  "decisions": [],
+  "dead_ends": [],
+  "attempts": [],
+  "risks": "The checker cannot verify the truth of a result.",
+  "next_step": "Run the negative case."
+}
+```
+
+1. Run `python scripts\kb\check_task.py --plan $record` before edits.
+   Correct missing fields or checks first. Keep the agreed criteria intact.
+2. For a bug, reproduce the reported failure with a focused check before the fix (red).
+   Save that result. Run the same check after the fix and require success (green).
+   Never weaken a check, skip a case or change an expectation to get a pass.
+3. After each attempt, append the command or action, revision, result and retry reason to `attempts`.
+   Record decisions in `decisions` and failed approaches in `dead_ends`.
+   Keep `risks` and `next_step` current. Use text for each note.
+4. Compare each local result with `expected`. Add `observed` with the actual values
+   or an evidence path to that criterion. Set `status` to `pass` only for a match.
+   Mark gaps `failed` or `not run` with the reason. Never count missing evidence as success.
+5. Stop the loop on success, the same failure twice, three attempts at the same problem,
+   or an earlier budget limit. Retry only with new evidence or a different approach.
+   At a limit, hand off the gap and the smallest next action. Do not publish an incomplete result.
+6. Before publication, run `python scripts\kb\check_task.py $record` without `--plan`.
+   Require exit zero. This checks record completeness, not correctness.
+   Check the evidence itself and follow [publication and merge](#publication-and-merge).
+   Record the verified result and any remaining risks.
+
+Split work only when real dependencies justify separate workers.
+Give each local worker an isolated worktree, explicit inputs, owned files, checks and a budget.
+Use the same handoff for workers and blocked tasks: output and revision, checks,
+expected and observed results, attempts, gaps, risks and next step.
+The integration owner must collect all required results before proceeding.
+Reuse evidence only while the inputs, relevant code and environment still match.
+Repeat affected checks after integration.
+
+On resume, read the record and confirm the current checkout and external state first.
+Check for existing issues, pushes, pull requests, merges and releases before repeating an action.
+Do not repeat an operation with an unknown outcome.
+Verify explicit approval before any irreversible action. If approval is missing, stop and ask.
+Respect all [authorization boundaries](#authorization-boundaries) and holds.
 
 ## File issues for problems you find
 
@@ -242,8 +305,10 @@ flow in [Validating changes](../VALIDATION.md). Both parts are required:
 
 Keep changes focused and surface errors instead of silently falling back.
 Never present fixture, fake-native or historical results as real-device, model
-or release qualification. Independent review agents and package/smoke gates are
-optional; use them when the change warrants it.
+or release qualification. For higher-risk changes, require independent local
+review before publication. Examples include changes to shared data, consent
+or release behavior. Record the review result and resolve blocking findings.
+For other changes, review is optional. Use package or smoke checks when warranted.
 
 ## Use Martlet through its MCP server
 
