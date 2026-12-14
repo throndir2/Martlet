@@ -31,6 +31,9 @@ Fix every error and review every coverage warning.
 
 ## Short map
 
+- [Task record](docs/kb/engineering-rules.md#task-record-and-stop-rules): Before editing, define the goal and checks. Run `python scripts\kb\check_task.py --plan $record`.
+- [Local validation](docs/VALIDATION.md#the-flow): Select tests with `.\scripts\Test-Martlet.ps1 -List`. Check product behavior through Martlet MCP.
+- [Evidence and handoff](docs/kb/engineering-rules.md#task-record-and-stop-rules): Compare each result with its target. Run `python scripts\kb\check_task.py $record` before publication.
 - [Knowledge map](docs/README.md): Find the main systems and documentation folders.
 - [Page contract](docs/kb/knowledge-base.md): Write current, verifiable KB pages.
 - [Decision map](docs/DECISION_MAP.md): Change a rule at its owner.

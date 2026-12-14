@@ -31,6 +31,9 @@ Fix every error and review coverage warnings.
 
 ## Repository rules and map
 
+Before editing, follow the [task record and stop rules](../docs/kb/engineering-rules.md#task-record-and-stop-rules).
+Use the [short map](../AGENTS.md#short-map) for local checks and evidence.
+
 Work autonomously through an eligible, locally validated merge.
 Use the assigned worktree. Preserve unrelated work.
 Never use Copilot Cloud or hosted validation. Never bypass consent.
