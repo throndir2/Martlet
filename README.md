@@ -156,11 +156,11 @@ other computers. See [Linux and Mac](https://github.com/throndir2/Martlet/wiki/L
 
 </details>
 
-## 🆕 What's new in 0.96.3
+## 🆕 What's new in 0.96.4
 
-- 🧠 **Better handling for small and free models**: the director skips trivial turns in 0 ms and narrows its tool list with a fast triage step, tool calls tolerate minor JSON errors and self-corrections, and callbacks and the memory brief update incrementally.
-- 🛡️ **Smarter background pool recovery**: short background jobs retry once if a reasoning model exhausts its token cap, urgent turn notes sit at the end of the prompt with leaked tool/tag filtering, and the Thinking pool deprioritizes models that repeatedly fail a specific job kind.
-- ⚡ **Faster Thinking fallback**: with **If Thinking fails** set, Martlet learns how fast an online model usually starts and asks the backup sooner (2.5 to 10 seconds) instead of waiting 15 seconds.
+- **Wi-Fi interruptions**: a Linux Docker host waits for the same new address twice before moving the gateway.
+- **Busy ports**: Martlet reports the address and port to check instead of saying the gateway is available.
+- **Automatic recovery**: when the port becomes available, Martlet reconnects the gateway and models without changing your pairing.
 
 [Full changelog](CHANGELOG.md) · [All releases](https://github.com/throndir2/Martlet/releases)
 

@@ -1,10 +1,10 @@
 # Your Martlet network
 
 **Status:** Partial
-**Last Updated:** 2026-11-13
+**Last Updated:** 2026-12-15
 **Audience:** Developers and coding agents
-**Last verified:** 2026-11-13 against 5f40af2d9 (pinned pairing, 20-second sync interval, and friend marker; discovery, revocation, and route restrictions not rechecked)
-**Code:** `src/Martlet.Core/Network/`, `src/Martlet.Gateway/GatewayNetwork.cs`, `src/Martlet.HostClient/NetworkSync.cs`, `src/Martlet.HostClient/HostNetwork.cs`, `src/Martlet.Desktop/MainWindow.Network.cs`
+**Last verified:** 2026-12-15 against d60d0fd82 plus the 0.96.4 changes (simulated Docker failures and loopback TLS, not a physical reboot)
+**Code:** `deploy/host/lib/docker.sh`, `deploy/host/lib/service.sh`, `tests/host-holder-recovery.sh`, `src/Martlet.Core/Network/`, `src/Martlet.Gateway/GatewayNetwork.cs`, `src/Martlet.HostClient/NetworkSync.cs`, `src/Martlet.HostClient/HostNetwork.cs`, `src/Martlet.Desktop/MainWindow.Network.cs`
 
 Pair a host once and every computer you own can use it. The owner's desktops
 and hosts form one **Martlet network**: hosts trust every member desktop, and
@@ -161,9 +161,11 @@ name. Only the address that a connection dials changes.
      up does the same instead of stopping.
    - On a Linux Docker engine the keeper (`martlet-host-keeper`) runs in the
      Docker host's network. When the computer no longer has the address the
-     network holder publishes the gateway on, it publishes it on the address
-     the computer has now. The gateway's configuration and certificate don't
-     change.
+     network holder publishes the gateway on, the keeper checks the new address twice, 10 seconds apart.
+     If another service uses the port, check `docker logs martlet-host-keeper` and both system and user Docker services.
+     The keeper retries a stopped holder every 10 seconds. It does not stop the other service.
+     When the holder is ready, `recover_holder` starts `home` if the gateway still uses the old network and no engine is busy.
+     The gateway keeps its configuration and certificate. **Update host** replaces the keeper even when the new image has the same tag.
    - On a Windows PC with Docker Desktop, Martlet on that PC sees that its host
      service is published on an address the PC no longer has (the host
      dashboard said *Address changed*). It runs `martlet-host home` by itself,
