@@ -80,7 +80,7 @@ identifies the owner of a rule. The [glossary](GLOSSARY.md) defines its terms.
 - [Messaging](MESSAGING.md): How does messaging connect to conversation?
 - [Model catalog](MODEL_CATALOG.md): How is model metadata refreshed and used?
 - [Motion host](MOTION_HOST.md): How does the motion worker run?
-- [Network](NETWORK.md): How do paired computers communicate?
+- [Network](NETWORK.md): How do paired computers communicate and recover after a Docker port conflict?
 - [OCR host](OCR_HOST.md): How does the OCR role read screen images on a host?
 - [OpenAI endpoint](OPENAI_ENDPOINT.md): How do compatible endpoints stream replies?
 - [Perception](PERCEPTION.md): How does perception interpret input?

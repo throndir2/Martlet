@@ -8,6 +8,12 @@ Each release's section here is also its notes on GitHub.
 
 ## [Unreleased]
 
+## [0.96.4] - 2026-12-15
+
+### Fixed
+
+- After a restart or Wi-Fi interruption, a Linux Docker host waits for a stable address and reconnects the gateway and models when the busy port becomes available. ([#1191](https://github.com/throndir2/Martlet/pull/1191))
+
 ## [0.96.3] - 2026-12-09
 
 ### Changed

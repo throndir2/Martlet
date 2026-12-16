@@ -109,11 +109,14 @@ ensure_holder() {
   [[ "${current}" != "${want} ${front} ${IMAGE}" ]] || return 0
   if [[ -n "${current}" ]]; then
     wait_for_holder_engines
-    docker rm -f "${NET}" >/dev/null
+    docker rm -f "${NET}" >/dev/null || return 1
   fi
   docker run -d --name "${NET}" --restart unless-stopped "${publish[@]}" --label "martlet.home=${lan}:${port}" \
     --label "martlet.front-door=${front}" --user 1000:1000 \
-    --group-add "${socket_group}" -v /var/run/docker.sock:/var/run/docker.sock "${IMAGE}" hold >/dev/null
+    --group-add "${socket_group}" -v /var/run/docker.sock:/var/run/docker.sock "${IMAGE}" hold >/dev/null || {
+      note "Couldn't publish ${want}${front:+ and port ${front}}. Check the home address and other services using these ports, including user Docker services." >&2
+      return 1
+    }
   [[ -z "${front}" ]] || note "Front door port ${front} is published by ${NET} too (for your proxy, or Tailscale on this computer)."
   if [[ "${wide}" == 1 ]]; then
     note "Gateway port ${port} is published by ${NET} on every address of this Docker host (home address ${lan}:${port}), so your overlay network reaches it too."
@@ -124,8 +127,10 @@ ensure_holder() {
   # the gateway while setup has it stopped for an owner operation.
   for waited in {1..90}; do
     sleep 2
-    [[ "$(docker logs "${NET}" 2>&1 || true)" == *"${HOLD_READY}"* ]] && break
+    [[ "$(docker logs "${NET}" 2>&1 || true)" == *"${HOLD_READY}"* ]] && return 0
   done
+  note "${NET} did not finish starting. Check: docker logs ${NET}" >&2
+  return 1
 }
 
 # Docker method: starts the network holder when it isn't running and waits until it has restarted the gateway and roles in
@@ -146,7 +151,7 @@ start_holder() {
     done
     if [[ "$(docker container inspect -f '{{.State.Running}}' "${NET}" 2>/dev/null || true)" != true ]]; then
       error="$(docker container inspect -f '{{.State.Error}}' "${NET}" 2>/dev/null || true)"
-      fail "${NET} doesn't start${error:+ (${error})}. Check that this computer still has the address the gateway is published on ($(holder_home)), or run setup with its address now."
+      fail "${NET} doesn't start${error:+ (${error})}. Check the home address ($(holder_home)) and whether another service uses the port, including a user Docker service."
     fi
   fi
   for waited in {1..60}; do
@@ -162,10 +167,11 @@ start_holder() {
 # UDP 9444). Docker Desktop's host network is its own virtual machine, so there it has no network and Martlet on that
 # computer follows the address instead (martlet-host home). Made by setup and update, again when the image or that changed.
 ensure_keeper() {
-  local socket_group="$1" current network=host
+  local socket_group="$1" current network=host image_id
   docker_desktop && network=none
-  current="$(docker container inspect -f '{{.Config.Image}} {{.HostConfig.NetworkMode}}' "${KEEPER}" 2>/dev/null || true)"
-  [[ "${current}" != "${IMAGE} ${network}" ]] || return 0
+  image_id="$(docker image inspect -f '{{.Id}}' "${IMAGE}")" || return 1
+  current="$(docker container inspect -f '{{.Image}} {{.Config.Image}} {{.HostConfig.NetworkMode}}' "${KEEPER}" 2>/dev/null || true)"
+  [[ "${current}" != "${image_id} ${IMAGE} ${network}" ]] || return 0
   [[ -z "${current}" ]] || docker rm -f "${KEEPER}" >/dev/null 2>&1 || true
   docker run -d --name "${KEEPER}" --restart unless-stopped --network "${network}" --user 1000:1000 --group-add "${socket_group}" \
     -v /var/run/docker.sock:/var/run/docker.sock -v martlet-host-config:/var/lib/martlet/config:ro -e MARTLET_HOST_IMAGE="${IMAGE}" \
@@ -193,8 +199,11 @@ home_address() {
 # gateway on (a restart or a new DHCP lease gave it another one), publish the gateway on the address it has now. Only the
 # holder changes: the gateway's configuration, name (its paired address), key, approval and pairings stay, and desktops
 # find the host at the new address by themselves (docs/NETWORK.md, "When a computer gets a new address").
+pending_home=""
 follow_home() {
   local binding current port home
+  local previous="${pending_home}"
+  pending_home=""
   binding="$(holder_binding)"
   # No holder, or one that publishes on every address (outside access): nothing to follow.
   [[ "${binding}" =~ ^([0-9.]+):([0-9]+)$ ]] || return 0
@@ -202,15 +211,30 @@ follow_home() {
   ip -4 -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -qxF "${current}" && return 0
   home="$(home_address)"
   [[ -n "${home}" && "${home}" != "${current}" ]] || return 0
-  note "This computer's home address is ${home} now (it was ${current}), so the gateway is published there; pairings stay."
+  # A brief Wi-Fi outage can leave only a secondary adapter for one poll.
+  pending_home="${home}"
+  [[ "${previous}" == "${home}" ]] || return 0
+  note "This computer's home address is ${home} now (it was ${current}). Moving the gateway there; pairings stay."
   local socket_group; socket_group="$(stat -c %g /var/run/docker.sock)"
   if ! ( ensure_holder "${home}" "${port}" 0 "${socket_group}" "$(holder_front)" ); then
     note "Couldn't publish the gateway on ${home} yet; trying again in 10 seconds."
     return 0
   fi
-  # Docker keeps the gateway and roles in the replaced holder's network; a home engine session recreates them in the new one.
+  # A role can still need a move even if the gateway already joined by name.
   start_home_engine "${socket_group}" ||
-    note "Couldn't reconnect the gateway and roles to the new address. Run Update host in Martlet."
+    note "Couldn't reconnect the gateway and roles. Run Update host if they stay offline."
+}
+
+# A failed bind can leave a created holder with the new address. Once it starts,
+# follow_home sees no address change, but the gateway still uses the old holder.
+recover_holder() {
+  gateway_detached || return 0
+  [[ "$(docker logs --tail 1 "${NET}" 2>&1 || true)" == *"${HOLD_READY}"* ]] || return 0
+  [[ -z "$(holder_engines)" ]] || return 0
+  local socket_group
+  socket_group="$(stat -c %g /var/run/docker.sock)" || return 1
+  start_home_engine "${socket_group}" ||
+    note "Couldn't reconnect the gateway and roles. Trying again in 10 seconds."
 }
 
 # Keeper: runs 'home' in a detached engine container in the holder's namespace, as docker_launch runs any command.
@@ -321,7 +345,7 @@ cmd_hold() {
 # martlet-host-keeper first. The holder then restarts the gateway and roles in its network.
 cmd_keep() {
   [[ "${MODE}" == docker ]] || fail "keep is only used by the Docker method."
-  local state why said="" answering="" answer_started=-60 host_id follow=0
+  local state why error said="" answering="" answer_started=-60 host_id follow=0
   trap '[[ -z "${answering}" ]] || kill "${answering}" 2>/dev/null; exit 0' TERM INT
   # In the Docker host's network (a Linux Docker engine; see ensure_keeper) it also follows a new home address and answers
   # desktops looking for this host.
@@ -330,18 +354,20 @@ cmd_keep() {
     state="$(docker container inspect -f '{{.State.Status}}|{{.State.Error}}' "${NET}" 2>/dev/null || true)"
     if [[ "${state}" == exited\|* || "${state}" == created\|* ]]; then
       why="${state#*|}"
-      if docker start "${NET}" >/dev/null 2>&1; then
+      if error="$(docker start "${NET}" 2>&1)"; then
         if [[ -n "${why}" ]]; then note "Started ${NET} again; Docker couldn't start it: ${why}"
         else note "Started ${NET} again; it wasn't running."; fi
         said=""
+        state="running|"
       elif [[ "${said}" != "${state}" ]]; then
         why="$(docker container inspect -f '{{.State.Error}}' "${NET}" 2>/dev/null || true)"
-        note "${NET} doesn't start yet${why:+ (${why})}; trying again every 10 seconds."
+        note "${NET} doesn't start yet (${why:-${error}}). Check $(holder_home) for a port conflict with another service. Trying again every 10 seconds."
         said="${state}"
       fi
     fi
     if [[ ${follow} == 1 ]]; then
       follow_home
+      if [[ "${state}" == running\|* ]]; then recover_holder; fi
       if { [[ -z "${answering}" ]] || ! kill -0 "${answering}" 2>/dev/null; } && (( SECONDS - answer_started >= 60 )); then
         host_id="$(settings_value host_id 2>/dev/null || true)"
         if [[ "${host_id}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
